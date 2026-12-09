@@ -203,6 +203,11 @@ export class UsersRepository implements IUsersRepository {
           .plus(transferAmount)
           .toFixed(2);
 
+        const MAX_BALANCE = new Decimal('9999999999.99');
+        if (new Decimal(newReceiverBalance).greaterThan(MAX_BALANCE)) {
+          throw new BadRequestException('Receiver balance limit exceeded');
+        }
+
         sender.balance = newSenderBalance;
         receiver.balance = newReceiverBalance;
 
@@ -225,7 +230,7 @@ export class UsersRepository implements IUsersRepository {
 
         if (pgError.code === '23505') {
           const concurrentTransfer = await this.transferRepo.findOne({
-            where: { idempotencyKey },
+            where: { idempotencyKey, senderId },
           });
 
           if (!concurrentTransfer) {

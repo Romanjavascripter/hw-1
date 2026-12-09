@@ -22,7 +22,7 @@ export class S3Service implements OnApplicationShutdown {
     private readonly configService: ConfigService,
     @InjectPinoLogger(S3Service.name) private readonly logger: PinoLogger,
   ) {
-    this.bucketName = this.configService.getOrThrow<string>('S3_BUCKET');
+    this.bucketName = this.configService.getOrThrow<string>('s3.bucket');
   }
 
   async uploadFile(dto: UploadFilePayloadDto): Promise<UploadFileResultDto> {

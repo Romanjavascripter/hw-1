@@ -1,34 +1,51 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Logger } from '@nestjs/common';
-import { AvatarCleanupService } from './avatar-cleanup.service.js';
 import { Job } from 'bullmq';
+import { ClsService } from 'nestjs-cls';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { AvatarCleanupService } from './avatar-cleanup.service.js';
+import { AVATAR_CLEANUP_QUEUE } from './avatar-cleanup.constants.js';
+
 export interface CleanupJobData {
   triggeredBy: 'cron' | 'manual';
+  requestId: string;
 }
 
 export interface CleanupJobResult {
   deletedCount: number;
   failedCount: number;
 }
-@Processor('avatar-cleanup')
+
+@Processor(AVATAR_CLEANUP_QUEUE)
 export class AvatarCleanupProcessor extends WorkerHost {
-  private readonly logger = new Logger(AvatarCleanupProcessor.name);
-  constructor(private readonly cleanupService: AvatarCleanupService) {
+  constructor(
+    private readonly cleanupService: AvatarCleanupService,
+    private readonly cls: ClsService,
+
+    @InjectPinoLogger(AvatarCleanupProcessor.name)
+    private readonly logger: PinoLogger,
+  ) {
     super();
   }
+
   async process(
     job: Job<CleanupJobData, CleanupJobResult, string>,
   ): Promise<CleanupJobResult> {
-    this.logger.log(` Начинаю обработку задачи: ${job.name}`);
+    return this.cls.run(async () => {
+      this.cls.set('reqId', job.data.requestId);
 
-    try {
-      const result = await this.cleanupService.cleanOldAvatars();
-      this.logger.log(`✅ Очистка завершена. Удалено: ${result.deletedCount}`);
-      return result;
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Unknown error';
-      this.logger.error(`❌ Ошибка при очистке аватаров: ${msg}`);
-      throw error;
-    }
+      this.logger.info(`🚀 Начинаю обработку задачи: ${job.name}`);
+
+      try {
+        const result = await this.cleanupService.cleanOldAvatars();
+        this.logger.info(
+          `✅ Очистка завершена. Удалено: ${result.deletedCount}`,
+        );
+        return result;
+      } catch (error: unknown) {
+        const msg = error instanceof Error ? error.message : 'Unknown error';
+        this.logger.error(`❌ Ошибка при очистке аватаров: ${msg}`);
+        throw error;
+      }
+    });
   }
 }

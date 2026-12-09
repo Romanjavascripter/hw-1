@@ -1,11 +1,11 @@
 import { Injectable } from '@nestjs/common';
-import { InjectRepository } from '@nestjs/typeorm';
-import { In, LessThan, Not, Repository } from 'typeorm';
-import { Avatar } from '../users/entity/avatar.entity.js';
 import { S3Service } from '../../providers/s3/s3.service.js';
 import { ConfigService } from '@nestjs/config';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { AvatarCleanupRepository } from './avatar-cleanup.repository.js';
+import { InjectQueue } from '@nestjs/bullmq';
+import { Queue } from 'bullmq';
+import { randomUUID } from 'node:crypto';
 
 @Injectable()
 export class AvatarCleanupService {
@@ -15,11 +15,25 @@ export class AvatarCleanupService {
     private readonly logger: PinoLogger,
     private s3Service: S3Service,
     private configService: ConfigService,
+    @InjectQueue('avatar-cleanup') private readonly cleanupQueue: Queue,
   ) {}
 
+  async enqueueCleanup(triggeredBy: 'manual' | 'cron') {
+    const requestId = randomUUID();
+    this.logger.info(
+      { requestId, triggeredBy },
+      'Ставлю задачу очистки в очередь',
+    );
+
+    return this.cleanupQueue.add('cleanup-old-avatars', {
+      triggeredBy,
+      requestId,
+    });
+  }
+
   async cleanOldAvatars() {
-    const retentionDays = this.configService.get<number>(
-      'AVATAR_CLEANUP_RETENTION_DAYS',
+    const retentionDays = this.configService.getOrThrow<number>(
+      'avatar.cleanupRetentionDays',
       7,
     );
     const thresholdDate = new Date();
@@ -59,12 +73,12 @@ export class AvatarCleanupService {
               objectKey: avatar.objectKey,
               error: error instanceof Error ? error.message : 'Unknown error',
             },
-            '❌ Не удалось удалить аватар из S3',
+            'Не удалось удалить аватар из S3',
           );
         }
       }
     }
-    this.logger.info({ deletedCount, failedCount }, '✅ Очистка завершена');
+    this.logger.info({ deletedCount, failedCount }, 'Очистка завершена');
     return { deletedCount, failedCount };
   }
 }

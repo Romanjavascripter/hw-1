@@ -59,5 +59,5 @@ export class CreateUserDto {
   @IsOptional()
   @MaxLength(1000)
   @IsString()
-  description?: string;
+  description?: string | null;
 }

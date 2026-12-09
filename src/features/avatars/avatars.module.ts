@@ -20,7 +20,7 @@ import { memoryStorage } from 'multer';
       useFactory: (config: ConfigService) => ({
         storage: memoryStorage(),
         limits: {
-          fileSize: config.getOrThrow<number>('AVATAR_MAX_BYTES'),
+          fileSize: config.getOrThrow<number>('avatar.maxBytes'),
         },
       }),
     }),

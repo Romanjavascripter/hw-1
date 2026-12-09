@@ -1,18 +1,15 @@
 import {
   ConflictException,
-  Inject,
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
 import { IUsersRepository } from '../features/users/users.repository.interface.js';
 import { User } from '../features/users/entity/user.entity.js';
 import { CreateUserDto } from '../features/users/dto/create-user.dto.js';
-import { JwtPayload } from './jwt-payload.interface.js';
 import { PasswordHasherService } from './password-hasher.service.js';
 import { TokenService } from './token.service.js';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import type { Cache } from 'cache-manager';
 import { UniqueViolationError } from '../features/users/errors/unique-violation.error.js';
+import { CacheService } from '../common/services/cache.service.js';
 
 @Injectable()
 export class AuthService {
@@ -20,7 +17,7 @@ export class AuthService {
     private readonly usersRepo: IUsersRepository,
     private readonly tokens: TokenService,
     private readonly passwordHasher: PasswordHasherService,
-    @Inject(CACHE_MANAGER) private cacheManager: Cache,
+    private readonly cacheService: CacheService,
   ) {}
 
   private async issueTokens(user: User, expectedHash?: string) {
@@ -61,10 +58,7 @@ export class AuthService {
 
     try {
       const newUser = await this.usersRepo.create(userData);
-      const version =
-        (await this.cacheManager.get<number>('users:list:version')) ?? 1;
-      await this.cacheManager.set('users:list:version', version + 1, 0);
-
+      await this.cacheService.bumpListVersion();
       return await this.issueTokens(newUser);
     } catch (error: unknown) {
       if (error instanceof UniqueViolationError) {

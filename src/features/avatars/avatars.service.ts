@@ -3,11 +3,11 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Avatar } from '../users/entity/avatar.entity.js';
 import { S3Service } from '../../providers/s3/s3.service.js';
 import { randomUUID } from 'crypto';
 import { AvatarsRepository } from './avatars.repository.js';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+
 @Injectable()
 export class AvatarsService {
   constructor(
@@ -37,13 +37,21 @@ export class AvatarsService {
         5,
       );
       if (!avatar) {
-        await this.s3Service.removeFile({ path: key }).catch(() => {});
         throw new ConflictException('Maximum 5 active avatars allowed');
       }
 
       return avatar;
     } catch (error) {
-      await this.s3Service.removeFile({ path: key }).catch(() => {});
+      await this.s3Service
+        .removeFile({ path: key })
+        .catch((s3Error: unknown) => {
+          const msg =
+            s3Error instanceof Error ? s3Error.message : 'Unknown S3 error';
+          this.logger.error(
+            { objectKey: key, error: msg },
+            '🚨 CRITICAL: Failed to compensate S3 upload. File is orphaned!',
+          );
+        });
       throw error;
     }
   }
@@ -58,16 +66,6 @@ export class AvatarsService {
     if (!isDeleted) {
       throw new NotFoundException('Avatar could not be deleted');
     }
-
-    this.s3Service
-      .removeFile({ path: avatar.objectKey })
-      .catch((err: unknown) => {
-        const message = err instanceof Error ? err.message : 'Unknown error';
-        this.logger.error(
-          `Failed to delete file from S3: ${avatar.objectKey}`,
-          message,
-        );
-      });
 
     return { success: true, id };
   }

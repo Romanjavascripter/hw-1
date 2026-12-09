@@ -1,28 +1,26 @@
 import {
+  Entity,
+  PrimaryGeneratedColumn,
   Column,
   CreateDateColumn,
-  Entity,
-  JoinColumn,
   ManyToOne,
-  PrimaryGeneratedColumn,
-  Unique,
+  JoinColumn,
 } from 'typeorm';
-import { User } from './user.entity.js';
+import type { User } from './user.entity.js';
 
 @Entity('transfers')
-@Unique(['senderId', 'idempotencyKey'])
 export class Transfer {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne('User', 'sentTransfers', { onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'sender_id' })
   sender: User;
 
   @Column({ name: 'sender_id', type: 'uuid' })
   senderId: string;
 
-  @ManyToOne(() => User)
+  @ManyToOne('User', 'receivedTransfers', { onDelete: 'NO ACTION' })
   @JoinColumn({ name: 'receiver_id' })
   receiver: User;
 
@@ -40,7 +38,7 @@ export class Transfer {
   })
   senderBalanceAfter: string;
 
-  @Column({ name: 'idempotency_key', type: 'uuid' })
+  @Column({ name: 'idempotency_key', type: 'uuid', unique: true })
   idempotencyKey: string;
 
   @CreateDateColumn({ type: 'timestamptz' })

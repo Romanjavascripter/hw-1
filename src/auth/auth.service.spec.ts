@@ -1,12 +1,14 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { AuthService } from './auth.service.js';
 import { TokenService } from './token.service.js';
 import { PasswordHasherService } from './password-hasher.service.js';
 import { IUsersRepository } from '../features/users/users.repository.interface.js';
 import { UniqueViolationError } from '../features/users/errors/unique-violation.error.js';
+import { User } from '../features/users/entity/user.entity.js';
+import { CreateUserDto } from '../features/users/dto/create-user.dto.js';
+import { CacheService } from '../common/services/cache.service.js'; // 🚨 Импорт CacheService
 
 describe('AuthService', () => {
   let service: AuthService;
@@ -28,9 +30,9 @@ describe('AuthService', () => {
     hash: vi.fn(),
   };
 
-  const mockCache = {
-    get: vi.fn(),
-    set: vi.fn(),
+  // 🚨 Мок для CacheService
+  const mockCacheService = {
+    bumpListVersion: vi.fn(),
   };
 
   const baseUser = {
@@ -41,6 +43,13 @@ describe('AuthService', () => {
     refreshTokenHash: null,
     age: 20,
     description: null,
+  } as User;
+
+  const registerDto: CreateUserDto = {
+    login: 'alice',
+    email: 'a@a.com',
+    password: 'plain',
+    age: 20,
   };
 
   const basePair = {
@@ -54,8 +63,6 @@ describe('AuthService', () => {
     mockTokenService.generatePair.mockReturnValue(basePair);
     mockTokenService.hash.mockImplementation((t: string) => `hash(${t})`);
     mockHasher.hash.mockResolvedValue('hashed-password');
-    mockCache.get.mockResolvedValue(1);
-    mockCache.set.mockResolvedValue(undefined);
 
     const module: TestingModule = await Test.createTestingModule({
       providers: [
@@ -63,7 +70,7 @@ describe('AuthService', () => {
         { provide: IUsersRepository, useValue: mockUsersRepo },
         { provide: TokenService, useValue: mockTokenService },
         { provide: PasswordHasherService, useValue: mockHasher },
-        { provide: CACHE_MANAGER, useValue: mockCache },
+        { provide: CacheService, useValue: mockCacheService }, // 🚨 Заменили CACHE_MANAGER
       ],
     }).compile();
 
@@ -74,13 +81,7 @@ describe('AuthService', () => {
     mockUsersRepo.create.mockResolvedValue({ ...baseUser });
     mockUsersRepo.updateRefreshTokenHash.mockResolvedValue(undefined);
 
-    const result = await service.register({
-      login: 'alice',
-      email: 'a@a.com',
-      password: 'plain',
-      age: 20,
-      description: null,
-    } as any);
+    const result = await service.register(registerDto);
 
     expect(result.user).not.toHaveProperty('password');
   });
@@ -88,28 +89,16 @@ describe('AuthService', () => {
   it('превращает UniqueViolationError в ConflictException', async () => {
     mockUsersRepo.create.mockRejectedValue(new UniqueViolationError('login'));
 
-    await expect(
-      service.register({
-        login: 'alice',
-        email: 'a@a.com',
-        password: 'plain',
-        age: 20,
-        description: null,
-      } as any),
-    ).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.register(registerDto)).rejects.toBeInstanceOf(
+      ConflictException,
+    );
   });
 
   it('сохраняет пароль в виде bcrypt-хеша, а не открытым текстом', async () => {
     mockUsersRepo.create.mockResolvedValue({ ...baseUser });
     mockUsersRepo.updateRefreshTokenHash.mockResolvedValue(undefined);
 
-    await service.register({
-      login: 'alice',
-      email: 'a@a.com',
-      password: 'plain-secret',
-      age: 20,
-      description: null,
-    } as any);
+    await service.register({ ...registerDto, password: 'plain-secret' });
 
     expect(mockHasher.hash).toHaveBeenCalledWith('plain-secret');
     expect(mockUsersRepo.create).toHaveBeenCalledWith(
@@ -121,13 +110,7 @@ describe('AuthService', () => {
     mockUsersRepo.create.mockResolvedValue({ ...baseUser });
     mockUsersRepo.updateRefreshTokenHash.mockResolvedValue(undefined);
 
-    await service.register({
-      login: 'alice',
-      email: 'a@a.com',
-      password: 'plain',
-      age: 20,
-      description: null,
-    } as any);
+    await service.register(registerDto);
 
     expect(mockTokenService.hash).toHaveBeenCalledWith('refresh-token');
     expect(mockUsersRepo.updateRefreshTokenHash).toHaveBeenCalledWith(
@@ -140,7 +123,7 @@ describe('AuthService', () => {
     mockUsersRepo.rotateRefreshTokenHash.mockResolvedValue(true);
 
     const user = { ...baseUser, refreshTokenHash: 'old-hash' };
-    await service.refresh(user as any);
+    await service.refresh(user);
 
     expect(mockUsersRepo.rotateRefreshTokenHash).toHaveBeenCalledWith(
       'user-1',
@@ -153,7 +136,7 @@ describe('AuthService', () => {
     mockUsersRepo.rotateRefreshTokenHash.mockResolvedValue(false);
 
     const user = { ...baseUser, refreshTokenHash: 'old-hash' };
-    await expect(service.refresh(user as any)).rejects.toBeInstanceOf(
+    await expect(service.refresh(user)).rejects.toBeInstanceOf(
       UnauthorizedException,
     );
   });
@@ -162,13 +145,7 @@ describe('AuthService', () => {
     mockUsersRepo.create.mockResolvedValue({ ...baseUser });
     mockUsersRepo.updateRefreshTokenHash.mockResolvedValue(undefined);
 
-    const result = await service.register({
-      login: 'alice',
-      email: 'a@a.com',
-      password: 'plain',
-      age: 20,
-      description: null,
-    } as any);
+    const result = await service.register(registerDto);
 
     expect(result.user).not.toHaveProperty('refreshTokenHash');
   });

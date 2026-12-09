@@ -1,11 +1,11 @@
 import { Test, TestingModule } from '@nestjs/testing';
 import { S3Service } from '../../providers/s3/s3.service.js';
 import { AvatarCleanupService } from './avatar-cleanup.service.js';
-import { getRepositoryToken } from '@nestjs/typeorm';
-import { Avatar } from '../users/entity/avatar.entity.js';
 import { ConfigService } from '@nestjs/config';
 import { getLoggerToken } from 'nestjs-pino';
 import { AvatarCleanupRepository } from './avatar-cleanup.repository.js';
+import { getQueueToken } from '@nestjs/bullmq';
+import { AVATAR_CLEANUP_QUEUE } from './avatar-cleanup.constants.js';
 
 type MockPinoLogger = {
   info: ReturnType<typeof vi.fn>;
@@ -15,7 +15,6 @@ type MockCleanupRepo = {
   findOldDeletedAvatars: ReturnType<typeof vi.fn>;
   hardDelete: ReturnType<typeof vi.fn>;
 };
-
 type MockS3 = {
   removeFile: ReturnType<typeof vi.fn>;
 };
@@ -25,19 +24,22 @@ describe('AvatarCleanupService', () => {
   let mockCleanupRepo: MockCleanupRepo;
   let mockS3: MockS3;
   let mockPinoLogger: MockPinoLogger;
+  let mockQueue: { add: ReturnType<typeof vi.fn> };
 
   beforeEach(async () => {
     mockCleanupRepo = {
       findOldDeletedAvatars: vi.fn(),
       hardDelete: vi.fn(),
     };
-
     mockS3 = {
       removeFile: vi.fn(),
     };
     mockPinoLogger = {
       info: vi.fn(),
       error: vi.fn(),
+    };
+    mockQueue = {
+      add: vi.fn(),
     };
 
     const module: TestingModule = await Test.createTestingModule({
@@ -46,13 +48,14 @@ describe('AvatarCleanupService', () => {
         { provide: S3Service, useValue: mockS3 },
         {
           provide: ConfigService,
-          useValue: { get: vi.fn().mockReturnValue(7) },
+          useValue: { getOrThrow: vi.fn().mockReturnValue(7) },
         },
         {
           provide: getLoggerToken(AvatarCleanupService.name),
           useValue: mockPinoLogger,
         },
         { provide: AvatarCleanupRepository, useValue: mockCleanupRepo },
+        { provide: getQueueToken(AVATAR_CLEANUP_QUEUE), useValue: mockQueue },
       ],
     }).compile();
 

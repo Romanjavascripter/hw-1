@@ -8,13 +8,14 @@ import { AvatarCleanupService } from './avatar-cleanup.service.js';
 import { AvatarCleanupProcessor } from './avatar-cleanup.processor.js';
 import { AvatarCleanupScheduler } from './avatar-cleanup.scheduler.js';
 import { AvatarCleanupRepository } from './avatar-cleanup.repository.js';
+import { AVATAR_CLEANUP_QUEUE } from './avatar-cleanup.constants.js';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Avatar]),
     S3Module,
     BullModule.registerQueue({
-      name: 'avatar-cleanup',
+      name: AVATAR_CLEANUP_QUEUE,
     }),
   ],
   controllers: [AvatarCleanupController],

@@ -1,7 +1,6 @@
 import {
   BadRequestException,
   ConflictException,
-  Inject,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
@@ -9,113 +8,89 @@ import { FindUsersDto, PaginatedDto } from './dto/find-users.dto.js';
 import { IUsersRepository } from './users.repository.interface.js';
 import { UpdateUserDto } from './dto/update-user.dto.js';
 import { User } from './entity/user.entity.js';
-import { CACHE_MANAGER } from '@nestjs/cache-manager';
-import type { Cache } from 'cache-manager';
 import { TransferDto } from './dto/transfer.dto.js';
 import { Decimal } from 'decimal.js';
 import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { ActiveUserResponse } from './dto/active-user-response.interface.js';
 import { ChangePasswordDto } from './dto/change-password.dto.js';
 import { PasswordHasherService } from '../../auth/password-hasher.service.js';
-import { ConfigService } from '@nestjs/config';
+import { CacheService } from '../../common/services/cache.service.js';
 
 @Injectable()
 export class UsersService {
-  private readonly inFlightRequests = new Map<string, Promise<unknown>>();
-  private readonly cacheTtl: number;
   constructor(
-    private config: ConfigService,
     private usersRepo: IUsersRepository,
     private passwordHasher: PasswordHasherService,
-    @Inject(CACHE_MANAGER) private cacheManager: Cache,
     @InjectPinoLogger(UsersService.name) private logger: PinoLogger,
-  ) {
-    this.cacheTtl = Number(this.config.getOrThrow<number>('CACHE_TTL_MS'));
-  }
-
-  private getUsersListCacheKey(query: FindUsersDto, version: number): string {
-    const { search = '', page = 1, limit = 10 } = query;
-    return `users:list:v${version}:search=${search}:page=${page}:limit=${limit}`;
-  }
-
-  private async getListVersion(): Promise<number> {
-    const v = await this.cacheManager.get<number>('users:list:version');
-    return v ?? 1;
-  }
-
-  private async bumpListVersion(): Promise<void> {
-    const v = await this.getListVersion();
-    await this.cacheManager.set('users:list:version', v + 1, 0);
-  }
-
-  private async withSingleFlight<T>(
-    key: string,
-    fn: () => Promise<T>,
-  ): Promise<T> {
-    const existing = this.inFlightRequests.get(key);
-    if (existing) {
-      this.logger.info(`Single-flight: joining existing request for ${key}`);
-      return existing as Promise<T>;
-    }
-    const promise = fn().finally(() => {
-      this.inFlightRequests.delete(key);
-    });
-    this.inFlightRequests.set(key, promise);
-    return promise;
-  }
+    private readonly cacheService: CacheService,
+  ) {}
 
   async findUsers(query: FindUsersDto): Promise<PaginatedDto> {
-    const version = await this.getListVersion();
+    const version = await this.cacheService.getListVersion();
 
-    const cacheKey = this.getUsersListCacheKey(query, version);
+    const cacheKey = this.cacheService.getUsersListCacheKey(query, version);
 
-    const cached = await this.cacheManager.get<PaginatedDto>(cacheKey);
+    const cached = await this.cacheService.get<PaginatedDto>(cacheKey);
     if (cached) {
-      this.logger.debug(`🟢 Cache HIT: ${cacheKey}`);
+      this.logger.debug(`Cache HIT: ${cacheKey}`);
       return cached;
     }
-    this.logger.debug(`🔴 Cache MISS: ${cacheKey}`);
+    this.logger.debug(`Cache MISS: ${cacheKey}`);
 
-    const result = await this.withSingleFlight(cacheKey, async () => {
-      const { search, page, limit } = query;
-      const { items, total } = await this.usersRepo.findAll({
-        page,
-        limit,
-        search,
-      });
-      return {
-        items,
-        total,
-        page,
-        limit,
-        totalPages: Math.ceil(total / limit),
-      } as PaginatedDto;
-    });
-    await this.cacheManager.set(cacheKey, result, this.cacheTtl);
+    const result = await this.cacheService.withSingleFlight(
+      cacheKey,
+      async () => {
+        const { search, page, limit } = query;
+        const { items, total } = await this.usersRepo.findAll({
+          page,
+          limit,
+          search,
+        });
+        return {
+          items,
+          total,
+          page,
+          limit,
+          totalPages: Math.ceil(total / limit),
+        } as PaginatedDto;
+      },
+    );
+    await this.cacheService.set(cacheKey, result);
     return result;
   }
   async getProfile(id: string) {
-    const cacheKey = `user:profile:${id}`;
-    const cached = await this.cacheManager.get(cacheKey);
+    const versionBefore = await this.cacheService.getProfileVersion(id);
+    const cacheKey = `user:profile:${id}:v${versionBefore}`;
+    const cached = await this.cacheService.get(cacheKey);
     if (cached) {
-      this.logger.debug(`🟢 Cache HIT: ${cacheKey}`);
+      this.logger.debug(`Cache HIT: ${cacheKey}`);
       return cached;
     }
-    this.logger.debug(`🔴 Cache MISS: ${cacheKey}`);
+    this.logger.debug(`Cache MISS: ${cacheKey}`);
 
-    const user = await this.withSingleFlight(cacheKey, async () => {
-      return this.usersRepo.findById(id);
-    });
+    const user = await this.cacheService.withSingleFlight(
+      cacheKey,
+      async () => {
+        return this.usersRepo.findById(id);
+      },
+    );
 
     if (!user) throw new NotFoundException('User not found');
-
     const {
       password: _password,
       refreshTokenHash: _refreshTokenHash,
       ...safeUser
     } = user;
 
-    await this.cacheManager.set(cacheKey, safeUser, this.cacheTtl);
+    const versionAfter = await this.cacheService.getProfileVersion(id);
+
+    if (versionBefore === versionAfter) {
+      await this.cacheService.set(cacheKey, safeUser);
+    } else {
+      this.logger.debug(
+        `Profile version changed during fetch, skipping cache write`,
+      );
+    }
     return safeUser;
   }
 
@@ -127,17 +102,16 @@ export class UsersService {
     if (!user) {
       throw new NotFoundException('User is not found');
     }
-    await this.cacheManager.del(`user:profile:${id}`);
-    await this.bumpListVersion();
-
+    await this.cacheService.bumpProfileVersion(id);
+    await this.cacheService.bumpListVersion();
     return user;
   }
 
   async delete(id: string): Promise<void> {
     await this.usersRepo.delete(id);
 
-    await this.cacheManager.del(`user:profile:${id}`);
-    await this.bumpListVersion();
+    await this.cacheService.bumpProfileVersion(id);
+    await this.cacheService.bumpListVersion();
   }
   async findActiveUsers(
     minAge: number,
@@ -152,7 +126,7 @@ export class UsersService {
 
     this.logger.info(
       { senderId, receiverId, amount, idempotencyKey },
-      'Начинаю перевод денег',
+      'Starting money transfer',
     );
 
     if (!receiverId) throw new BadRequestException('Receiver ID is required');
@@ -186,12 +160,12 @@ export class UsersService {
       idempotencyKey,
     });
 
-    await this.cacheManager.del(`user:profile:${senderId}`);
-    await this.cacheManager.del(`user:profile:${receiverId}`);
+    await this.cacheService.bumpProfileVersion(senderId);
+    await this.cacheService.bumpProfileVersion(receiverId);
 
     this.logger.info(
       { senderId, receiverId, amount, newBalance: result.newBalance },
-      'Перевод успешно завершен',
+      'Transfer has successed',
     );
 
     return result;
