@@ -1,0 +1,71 @@
+import { Inject, Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
+import { FindUsersDto } from '../../features/users/dto/find-users.dto.js';
+import { CACHE_MANAGER } from '@nestjs/cache-manager';
+import type { Cache } from 'cache-manager';
+
+@Injectable()
+export class CacheService {
+  private readonly inFlightRequests = new Map<string, Promise<unknown>>();
+  private readonly cacheTtl: number;
+
+  constructor(
+    @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
+    private readonly configService: ConfigService,
+    @InjectPinoLogger(CacheService.name) private readonly logger: PinoLogger,
+  ) {
+    this.cacheTtl = Number(
+      this.configService.getOrThrow<number>('CACHE_TTL_MS'),
+    );
+  }
+  getUsersListCacheKey(query: FindUsersDto, version: number): string {
+    const { search = '', page = 1, limit = 10 } = query;
+    return `users:list:v${version}:search=${search}:page=${page}:limit=${limit}`;
+  }
+
+  async getListVersion(): Promise<number> {
+    const v = await this.cacheManager.get<number>('users:list:version');
+    return v ?? Date.now();
+  }
+
+  async bumpListVersion(): Promise<void> {
+    await this.cacheManager.set('users:list:version', Date.now(), 0);
+  }
+
+  async get<T>(key: string): Promise<T | undefined> {
+    return this.cacheManager.get<T>(key);
+  }
+
+  async set<T>(key: string, value: T, ttl?: number): Promise<void> {
+    await this.cacheManager.set(key, value, ttl ?? this.cacheTtl);
+  }
+
+  async del(key: string): Promise<void> {
+    await this.cacheManager.del(key);
+  }
+  async getProfileVersion(id: string): Promise<number> {
+    const v = await this.cacheManager.get<number>(`user:profile:version:${id}`);
+    return v ?? 1;
+  }
+
+  async bumpProfileVersion(id: string): Promise<void> {
+    await this.cacheManager.set(`user:profile:version:${id}`, Date.now(), 0);
+  }
+
+  async withSingleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const existing = this.inFlightRequests.get(key);
+
+    if (existing) {
+      this.logger.info(`Single-flight: joining existing request for ${key}`);
+      return existing as Promise<T>;
+    }
+
+    const promise = fn().finally(() => {
+      this.inFlightRequests.delete(key);
+    });
+
+    this.inFlightRequests.set(key, promise);
+    return promise;
+  }
+}
