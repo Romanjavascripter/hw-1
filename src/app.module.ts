@@ -1,4 +1,4 @@
-import { Inject, Module, OnApplicationShutdown, Logger } from '@nestjs/common';
+import { Module } from '@nestjs/common';
 import { ConfigModule, ConfigService } from '@nestjs/config';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AuthModule } from './auth/auth.module.js';
@@ -25,7 +25,7 @@ import appConfig from './config/app.config.js';
 import s3Config from './config/s3.config.js';
 import redisConfig from './config/redis.config.js';
 import avatarConfig from './config/avatar.config.js';
-import { CustomsCacheModule } from './common/services/cache.module.js';
+import { CustomsCacheModule } from './common/services/customsCache.module.js';
 
 @Module({
   imports: [
@@ -82,8 +82,10 @@ import { CustomsCacheModule } from './common/services/cache.module.js';
         generateId: true,
         idGenerator: (req: Request) => {
           const header = req.headers['x-request-id'];
-          const id = Array.isArray(header) ? header[0] : header;
-          return id ?? randomUUID();
+          const headerId = Array.isArray(header) ? header[0] : header;
+          return (
+            (req as Request & { id?: string }).id || headerId || randomUUID()
+          );
         },
       },
     }),
@@ -96,7 +98,13 @@ import { CustomsCacheModule } from './common/services/cache.module.js';
             const headerId = Array.isArray(header) ? header[0] : header;
             const id = cls.getId() || headerId || randomUUID();
             res.setHeader('x-request-id', id);
+            if (cls.isActive()) cls.set('reqId', id);
             return id;
+          },
+          mixin: () => {
+            if (!cls.isActive()) return {};
+            const reqId = cls.get('reqId') ?? cls.getId();
+            return reqId ? { reqId } : {};
           },
           redact: [
             'req.headers.authorization',
@@ -125,14 +133,4 @@ import { CustomsCacheModule } from './common/services/cache.module.js';
     },
   ],
 })
-export class AppModule implements OnApplicationShutdown {
-  private readonly logger = new Logger(AppModule.name);
-  constructor(
-    @Inject('BULL_REDIS_CLIENT') private readonly redisClient: Redis,
-  ) {}
-
-  async onApplicationShutdown() {
-    await this.redisClient.quit();
-    this.logger.log('Redis (BullMQ) connection closed gracefully.');
-  }
-}
+export class AppModule {}

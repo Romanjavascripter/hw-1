@@ -188,6 +188,27 @@ export class UsersRepository implements IUsersRepository {
           throw new NotFoundException('User is not found');
         }
 
+        const existingTransfer = await manager.findOne(Transfer, {
+          where: { idempotencyKey, senderId },
+        });
+
+        if (existingTransfer) {
+          if (
+            !new Decimal(existingTransfer.amount).equals(amount) ||
+            existingTransfer.receiverId !== receiverId
+          ) {
+            throw new ConflictException(
+              'Idempotency-Key reused with different payload',
+            );
+          }
+
+          return {
+            success: true,
+            newBalance: existingTransfer.senderBalanceAfter,
+            idempotentReplay: true,
+          };
+        }
+
         const sender = firstId === senderId ? firstUser : secondUser;
         const receiver = firstId === receiverId ? firstUser : secondUser;
 

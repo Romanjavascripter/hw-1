@@ -4,6 +4,7 @@ import { InjectPinoLogger, PinoLogger } from 'nestjs-pino';
 import { FindUsersDto } from '../../features/users/dto/find-users.dto.js';
 import { CACHE_MANAGER } from '@nestjs/cache-manager';
 import type { Cache } from 'cache-manager';
+import { Redis } from 'ioredis';
 
 @Injectable()
 export class CacheService {
@@ -11,12 +12,13 @@ export class CacheService {
   private readonly cacheTtl: number;
 
   constructor(
+    @Inject('REDIS_CLIENT') private readonly redis: Redis,
     @Inject(CACHE_MANAGER) private readonly cacheManager: Cache,
     private readonly configService: ConfigService,
     @InjectPinoLogger(CacheService.name) private readonly logger: PinoLogger,
   ) {
     this.cacheTtl = Number(
-      this.configService.getOrThrow<number>('CACHE_TTL_MS'),
+      this.configService.getOrThrow<number>('redis.cacheTtl'),
     );
   }
   getUsersListCacheKey(query: FindUsersDto, version: number): string {
@@ -25,12 +27,12 @@ export class CacheService {
   }
 
   async getListVersion(): Promise<number> {
-    const v = await this.cacheManager.get<number>('users:list:version');
-    return v ?? Date.now();
+    const v = await this.redis.get('users:list:version');
+    return v ? Number(v) : 1;
   }
 
-  async bumpListVersion(): Promise<void> {
-    await this.cacheManager.set('users:list:version', Date.now(), 0);
+  async bumpListVersion(): Promise<number> {
+    return this.redis.incr('users:list:version');
   }
 
   async get<T>(key: string): Promise<T | undefined> {
@@ -45,12 +47,12 @@ export class CacheService {
     await this.cacheManager.del(key);
   }
   async getProfileVersion(id: string): Promise<number> {
-    const v = await this.cacheManager.get<number>(`user:profile:version:${id}`);
-    return v ?? 1;
+    const v = await this.redis.get(`user:profile:version:${id}`);
+    return v ? Number(v) : 1;
   }
 
-  async bumpProfileVersion(id: string): Promise<void> {
-    await this.cacheManager.set(`user:profile:version:${id}`, Date.now(), 0);
+  async bumpProfileVersion(id: string): Promise<number> {
+    return this.redis.incr(`user:profile:version:${id}`);
   }
 
   async withSingleFlight<T>(key: string, fn: () => Promise<T>): Promise<T> {

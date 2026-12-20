@@ -10,11 +10,14 @@ import { AvatarsRepository } from './avatars.repository.js';
 import { MulterModule } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 import { memoryStorage } from 'multer';
+import { AVATAR_CLEANUP_QUEUE } from '../avatar-cleanup/avatar-cleanup.constants.js';
+import { BullModule } from '@nestjs/bullmq';
 
 @Module({
   imports: [
     TypeOrmModule.forFeature([Avatar]),
     S3Module,
+    BullModule.registerQueue({ name: AVATAR_CLEANUP_QUEUE }),
     MulterModule.registerAsync({
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
